@@ -67,10 +67,20 @@ get_user_input() {
 
     while true; do
         read -rp "$(echo -e "${CYAN}Port on eki girin (10-64 arasi, ornek 31): ${NC}")" PORT
-        if [[ "$PORT" =~ ^[0-9]{2}$ ]] && (( PORT >= 10 && PORT <= 64 )); then
-            break
+        if ! [[ "$PORT" =~ ^[0-9]{2}$ ]] || (( PORT < 10 || PORT > 64 )); then
+            warn "Gecersiz port. 10 ile 64 arasinda iki haneli bir sayi girin."
+            continue
         fi
-        warn "Gecersiz port. 10 ile 64 arasinda iki haneli bir sayi girin."
+        if ss -tln 2>/dev/null | grep -qE ":${PORT}(656|657|658|060|317|090|091)\b"; then
+            warn "${PORT} on ekli portlar baska bir uygulama tarafindan kullaniliyor."
+            local free=""
+            for p in $(seq 10 64); do
+                ss -tln | grep -qE ":${p}(656|657|658|060|317|090|091)\b" || free="$free $p"
+            done
+            info "Bos on ekler:${free}"
+            continue
+        fi
+        break
     done
 
     echo
@@ -147,6 +157,19 @@ backup_old_installation() {
         BACKUP_DIR=""
         info "Eski kurulum bulunamadi."
     fi
+
+    # v0.19+ varsayilan klasoru ~/.cardchain; gercek bir klasorse yedekle
+    if [[ -d "$HOME/.cardchain" && ! -L "$HOME/.cardchain" ]]; then
+        mv "$HOME/.cardchain" "$HOME/.cardchain_backup_$(date +%Y%m%d_%H%M%S)"
+        info "~/.cardchain klasoru de yedeklendi."
+    fi
+}
+
+# v0.19+ surumunde varsayilan klasor ~/.cardchain oldu. Komutlarin (status, keys, tx)
+# --home vermeden dogru klasoru bulmasi icin kisayol olusturulur.
+link_default_home() {
+    ln -sfn "$NODE_HOME" "$HOME/.cardchain"
+    info "Kisayol olusturuldu: ~/.cardchain -> ~/.cardchaind"
 }
 
 # ---------------- Degiskenler ----------------
@@ -203,6 +226,7 @@ install_binary() {
 init_node() {
     step "Node baslatiliyor (init)"
     "$BIN" init "$MONIKER" --chain-id "$CHAIN_ID" --home "$NODE_HOME" >/dev/null 2>&1
+    link_default_home
 
     local client="$NODE_HOME/config/client.toml"
     if [[ -f "$client" ]]; then
